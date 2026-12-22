@@ -1,0 +1,16 @@
+node_modules/
+lib/
+.dev/
+.dev2/
+work/
+*.log
+docs/PROGRESS.md
+dist/
+assets/agent-avatars/
+bin/open-gpt-worker.cmd
+reference/
+scripts/start-dsh.mjs
+scripts/stop-dsh.mjs
+reference/**/*.db
+packages/runtime/assets/computer-use/
+vendor/comma-computer-use/native/macos/ComputerUseHost/.build/

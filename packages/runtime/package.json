@@ -1,0 +1,27 @@
+{
+  "name": "pod-runtime",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Agent Pod 的宿主插件：数据库、/api/agent-pod 接口和 Bot 会话的人设注入",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./agent": "./lib/agent.js",
+    "./llm": "./lib/llm.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "assets"
+  ],
+  "scripts": {
+    "build": "tsdown"
+  },
+  "devDependencies": {
+    "aibot-x-post": "0.2.1",
+    "jq-wasm": "3.0.0-jq-1.8.2",
+    "pod-domain": "workspace:*",
+    "pod-store": "workspace:*"
+  }
+}

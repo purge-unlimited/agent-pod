@@ -1,0 +1,33 @@
+{
+  "name": "pod-bundle",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Agent Pod：DeepSeek Harness 的本地多 Bot 协作组合包",
+  "type": "module",
+  "icon": "./icon.svg",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "icon.svg"
+  ],
+  "engines": {
+    "node": ">=24",
+    "dsh": ">=0.3.0-rc.4 <0.3.0"
+  },
+  "dependencies": {
+    "pod-runtime": "workspace:*",
+    "pod-ui": "workspace:*"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

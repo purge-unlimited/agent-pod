@@ -1,0 +1,36 @@
+{
+  "name": "agent-pod",
+  "private": true,
+  "description": "Agent Pod：适用于 DeepSeek Harness 的本地多 Bot 协作插件",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/purge-unlimited/agent-pod.git"
+  },
+  "homepage": "https://github.com/purge-unlimited/agent-pod#readme",
+  "bugs": {
+    "url": "https://github.com/purge-unlimited/agent-pod/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "pnpm -r run build",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test \"packages/*/test/*.test.ts\"",
+    "memory": "node scripts/agent-pod-memory.mjs",
+    "dev:install": "node scripts/dev-home.mjs install",
+    "dev:web": "node scripts/dev-home.mjs web",
+    "build:computer-use": "node scripts/build-computer-use.mjs",
+    "pack:npm": "pnpm build && pnpm build:computer-use && node scripts/pack-npm.mjs",
+    "release:pack": "pnpm build && pnpm build:computer-use && node scripts/pack-npm.mjs --release",
+    "version:set": "node scripts/set-version.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/react": "18.3.31",
+    "tsdown": "0.23.1",
+    "typescript": "6.0.3"
+  }
+}
