@@ -1,6 +1,6 @@
 {
   "name": "pod-bundle",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Agent Pod：DeepSeek Harness 的本地多 Bot 协作组合包",
   "type": "module",

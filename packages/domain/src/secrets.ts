@@ -1,10 +1,5 @@
-/**
- * 密钥打码和填写检查。
- * 打码：审计日志和出错信息里的密钥换成占位符；对话和记忆照原样存，bot 要用。
- * 填写检查：bot 往网页里填的内容不能是银行卡号、身份证号。
- */
-
-export type SecretKind = 'api-key' | 'jwt' | 'private-key' | 'password' | 'bearer'
+/** Shared detection for memory, task boundaries and audit output. */
+export type SecretKind = 'api-key' | 'jwt' | 'private-key' | 'password' | 'bearer' | 'otp' | 'url' | 'identity'
 
 interface SecretPattern {
   readonly kind: SecretKind
@@ -14,6 +9,12 @@ interface SecretPattern {
 }
 
 const PATTERNS: readonly SecretPattern[] = [
+  { kind: 'bearer', pattern: /\b(Bearer\s+)([A-Za-z0-9._~+/-]{20,}=*)/gi, group: 2 },
+  { kind: 'url', pattern: /\b[a-z][a-z\d+.-]*:\/\/[^\s\/?#@]+@[^\s"'<>]+/gi },
+  { kind: 'url', pattern: /([?&#](?:code|sig(?:nature)?|x-amz-signature|auth|session(?:id)?|key|[\w-]*token|api[_-]?key)=)([^&\s"'<>]+)/gi, group: 2 },
+  { kind: 'otp', pattern: /((?:验证码|动态码|校验码|短信码|otp|totp|2fa|mfa|passcode|verification[-_ ]?code)["']?\s*(?:[:：=]|为|是)?\s*["']?)(\d(?:[ -]?\d){3,7})(?!\d)/gi, group: 2 },
+  { kind: 'password', pattern: /((?:set-)?cookie\s*:\s*)([^\r\n]+)/gi, group: 2 },
+  { kind: 'identity', pattern: /(?<![\da-f])(?:\d[ -]?){17}x(?!\w)|(?<![\da-f])\d(?:[ -]?\d){12,18}(?![\da-f])/gi },
   { kind: 'private-key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g },
   { kind: 'jwt', pattern: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g },
   { kind: 'api-key', pattern: /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}/g },
@@ -22,10 +23,9 @@ const PATTERNS: readonly SecretPattern[] = [
   { kind: 'api-key', pattern: /\bxox[abprs]-[A-Za-z0-9-]{10,}/g },
   { kind: 'api-key', pattern: /\bAKIA[0-9A-Z]{16}\b/g },
   { kind: 'api-key', pattern: /\bAIza[0-9A-Za-z_-]{30,}/g },
-  { kind: 'bearer', pattern: /\b(Bearer\s+)([A-Za-z0-9._~+/-]{20,}=*)/g, group: 2 },
   {
     kind: 'password',
-    pattern: /((?:password|passwd|pwd|secret|token|api[_-]?key|密码|口令|密钥)\s*[:：=]\s*)(\S{4,})/gi,
+    pattern: /((?:password|passwd|pwd|secret|token|api[_-]?key|密码|口令|密钥|令牌|passphrase|authorization(?!["']?\s*[:=]\s*Bearer ‹已打码›(?:\s*$|["',]))|cookie)["']?\s*[:：=]\s*)("(?:\\.|[^"\\])*"|'[^']*'|[^\r\n,;&]+)/gi,
     group: 2,
   },
 ]
@@ -91,4 +91,25 @@ export function classifySensitiveFill(value: string): SensitiveFill | undefined 
   if (/^\d{13,19}$/.test(compact) && passesLuhn(compact)) return 'card-number'
   if (isChineseIdNumber(compact)) return 'id-number'
   return undefined
+}
+
+/** Serialize after masking so nested field names, arrays and escaped strings stay intact. */
+function privateKeyName(key: string): boolean {
+  return /^(?:.*[_-])?(?:password|passwd|pwd|passphrase|secret|token|accessToken|refreshToken|apiKey|api_key|privateKey|private_key|otp|totp|passcode|verificationCode|verification_code|authorization|cookie|set-cookie|密码|口令|验证码|密钥|令牌|身份证号|银行卡号)$/i.test(key)
+}
+
+export function maskedJson(value: unknown): string {
+  return JSON.stringify(value, (key, item: unknown) => {
+    if (privateKeyName(key) || (typeof item === 'number' && /^\d{15,19}$/.test(String(item)))) return SECRET_PLACEHOLDER
+    return typeof item === 'string' ? maskSecrets(item).text : item
+  })
+}
+
+export function hasPrivateData(value: unknown): boolean {
+  let sensitive = false
+  JSON.stringify(value, (key, item: unknown) => {
+    if (privateKeyName(key) || (typeof item === 'number' && /^\d{15,19}$/.test(String(item))) || containsSecret(key) || (typeof item === 'string' && containsSecret(item))) sensitive = true
+    return item
+  })
+  return sensitive
 }

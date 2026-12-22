@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { containsSecret, maskSecrets } from 'pod-domain'
+import { containsSecret, maskSecrets, maskedJson, hasPrivateData } from 'pod-domain'
 import { readJson, transaction, writeJson } from './json.ts'
 
 export const AGENT_KINDS = ['codex-deepseek', 'codex-gpt', 'dsh'] as const
@@ -507,9 +507,9 @@ export function proposeMemoryChange(
 ): MemoryProposal {
   const project = getProject(db, input.projectId)
   if (project === undefined || project.status !== 'active') throw new Error('项目不存在或不可写')
-  if (input.operation !== 'delete') {
+  {
     const text = `${input.title}\n${input.content ?? ''}\n${writeJson(input.evidence ?? [])}`
-    if (containsSecret(text)) throw new Error('公共记忆不能包含密码、密钥、令牌或私钥')
+    if (containsSecret(text) || hasPrivateData(input.evidence)) throw new Error('公共记忆不能包含密码、密钥、令牌或私钥')
     if (/\b\d{13,19}\b/.test(text.replace(/[\s-]/g, ''))) throw new Error('公共记忆不能包含银行卡或证件号码')
   }
   let baseVersion: number | null = null
@@ -583,6 +583,8 @@ export function resolveMemoryProposal(
     if (project === undefined || project.status !== 'active') throw new Error('项目不存在或不可写')
     if (project.ownerBotId !== input.resolverBotId) throw new Error('只有项目负责人可以处理该项目记忆')
 
+    if (containsSecret(input.note ?? '')) throw new Error('处理说明含敏感信息')
+    if (input.accept && hasPrivateData([row.title, row.content, readJson(row.evidence, [])])) throw new Error('旧提案含敏感信息，请拒绝后重新提交')
     if (!input.accept) {
       db.prepare(
         `UPDATE memory_proposals SET status = 'rejected', resolver_bot_id = ?, resolution_note = ?, resolved_at = ?
@@ -685,15 +687,18 @@ export function appendAuditChain(
       | undefined
     const prevHash = previous?.hash ?? 'GENESIS'
     const eventId = input.eventId ?? randomUUID()
-    const detailText = maskSecrets(writeJson(input.detail ?? {})).text.slice(0, 6000)
+    const serialized = maskedJson(input.detail ?? {})
+    const detailText = serialized.length <= 6000 ? serialized : '{"truncated":true}'
     const subject = maskSecrets(input.subject ?? '').text.slice(0, 500)
+    const kind = maskSecrets(input.kind).text
+    const actor = maskSecrets(input.actor).text
     const hash = sha256(
-      JSON.stringify([prevHash, eventId, input.kind, input.actor, subject, detailText, input.now]),
+      JSON.stringify([prevHash, eventId, kind, actor, subject, detailText, input.now]),
     )
     db.prepare(
       `INSERT INTO audit_chain (event_id, kind, actor, subject, detail, prev_hash, hash, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(eventId, input.kind, input.actor, subject, detailText, prevHash, hash, input.now)
+    ).run(eventId, kind, actor, subject, detailText, prevHash, hash, input.now)
     const row = db.prepare('SELECT * FROM audit_chain WHERE event_id = ?').get(eventId) as unknown as AuditChainRow
     return {
       seq: row.seq,

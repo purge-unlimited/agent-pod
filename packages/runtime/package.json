@@ -1,6 +1,6 @@
 {
   "name": "pod-runtime",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Agent Pod 的宿主插件：数据库、/api/agent-pod 接口和 Bot 会话的人设注入",
   "type": "module",

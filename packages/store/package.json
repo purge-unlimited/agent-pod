@@ -1,6 +1,6 @@
 {
   "name": "pod-store",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Agent Pod 的存储层：node:sqlite 表结构、迁移和读写",
   "type": "module",

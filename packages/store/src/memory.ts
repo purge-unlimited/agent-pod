@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { MEMORY_TYPES, type CoreMemory, type MemoryEntry, type MemoryScopeKind, type MemorySource, type MemoryStatus, type MemoryType } from 'pod-domain'
+import { containsSecret, MEMORY_TYPES, type CoreMemory, type MemoryEntry, type MemoryScopeKind, type MemorySource, type MemoryStatus, type MemoryType } from 'pod-domain'
 import { flag, readJson, writeJson } from './json.ts'
 
 // ---------- 核心记忆 ----------
@@ -12,6 +12,7 @@ export function getCore(db: DatabaseSync, scopeKind: MemoryScopeKind, scopeId: s
 }
 
 export function setCore(db: DatabaseSync, core: CoreMemory): void {
+  if (containsSecret(core.text)) throw new Error('核心记忆含敏感信息')
   db.prepare(
     `INSERT INTO memory_core (scope_kind, scope_id, text, user_edited, updated_at) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT (scope_kind, scope_id) DO UPDATE SET text = excluded.text, user_edited = excluded.user_edited, updated_at = excluded.updated_at`,
@@ -118,6 +119,7 @@ export function getMemories(db: DatabaseSync, ids: readonly string[]): readonly 
 export type NewMemory = Omit<MemoryEntry, 'createdAt' | 'updatedAt' | 'lastUsedAt' | 'useCount' | 'noteId'> & { readonly now: number }
 
 export function insertMemory(db: DatabaseSync, entry: NewMemory): MemoryEntry {
+  if (containsSecret(entry.content)) throw new Error('记忆含敏感信息')
   db.prepare(
     `INSERT INTO memories (id, scope_kind, scope_id, type, content, source, source_ref, confidence, private, pinned, status, supersedes,
        valid_until, user_edited, created_at, updated_at)
@@ -162,6 +164,7 @@ export interface MemoryPatch {
 }
 
 export function updateMemory(db: DatabaseSync, id: string, patch: MemoryPatch, now: number): MemoryEntry | undefined {
+  if (containsSecret(patch.content ?? '')) throw new Error('记忆更新含敏感信息')
   const current = getMemory(db, id)
   if (current === undefined) return undefined
   const next = { ...current, ...patch }

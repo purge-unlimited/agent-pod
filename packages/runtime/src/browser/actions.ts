@@ -1,9 +1,11 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
+  maskSecrets,
   classifyClick,
   classifyEnter,
   checkFill,
+  SECRET_FIELD_PATTERNS,
   exfiltrationHits,
   fnv1a,
   privateFragments,
@@ -72,33 +74,34 @@ const PAGE_CHARS = 6000
 const GLANCE_CHARS = 3000
 const CACHE_MS = 10 * 60_000
 
-const ok = (message: string, data: Readonly<Record<string, unknown>> = {}): BrowserOutcome => ({ ok: true, message, ...data })
-const no = (message: string): BrowserOutcome => ({ ok: false, message })
+const ok = (message: string, data: Readonly<Record<string, unknown>> = {}): BrowserOutcome => ({ ok: true, message: maskSecrets(message).text, ...data })
+const no = (message: string): BrowserOutcome => ({ ok: false, message: maskSecrets(message).text })
 
 /** bot 用浏览器的动作：读直接执行，写交给审批；只能操作自己的标签页，同一条任务链上的可以只读查看。 */
 export class BrowserActions {
   private current: ReadonlyMap<string, string> = new Map()
-  private cache: ReadonlyMap<string, { readonly at: number; readonly text: string; readonly title: string }> = new Map()
+  private cache: ReadonlyMap<string, { readonly at: number; readonly text: string; readonly sessionId: string }> = new Map()
   private readonly deps: BrowserActionsDeps
 
   constructor(deps: BrowserActionsDeps) {
     this.deps = deps
     deps.browser.beforeClose = async (tab) => {
+      if (tab.controller !== 'bot' || tab.browserContextId !== undefined) return
       const snapshot = await tab.call<Snapshot>(SNAPSHOT, PAGE_CHARS, 1).catch(() => undefined)
-      if (snapshot !== undefined) this.remember(snapshot)
+      if (snapshot !== undefined) this.remember(tab, snapshot)
     }
   }
 
-  private remember(snapshot: Snapshot): void {
-    if (snapshot.page !== 1) return
+  private remember(tab: BrowserTab, snapshot: Snapshot): void {
+    if (tab.owner.kind !== 'bot' || tab.controller !== 'bot' || tab.browserContextId !== undefined || tab.url !== snapshot.url || snapshot.page !== 1) return
     const now = this.deps.now()
     const fresh = [...this.cache].filter(([, entry]) => now - entry.at < CACHE_MS).slice(-50)
-    this.cache = new Map([...fresh, [snapshot.url, { at: now, text: this.format(undefined, snapshot), title: snapshot.title }]])
+    this.cache = new Map([...fresh, [snapshot.url, { at: now, text: maskSecrets(this.format(undefined, snapshot)).text, sessionId: tab.owner.sessionId }]])
   }
 
-  private cached(url: string): { readonly at: number; readonly text: string } | undefined {
+  private cached(url: string, sessionId: string): { readonly at: number; readonly text: string } | undefined {
     const now = this.deps.now()
-    return [...this.cache].find(([key, entry]) => sameUrl(key, url) && now - entry.at < CACHE_MS)?.[1]
+    return [...this.cache].find(([key, entry]) => entry.sessionId === sessionId && sameUrl(key, url) && now - entry.at < CACHE_MS)?.[1]
   }
 
   private format(tab: BrowserTab | undefined, snapshot: Snapshot, limit = PAGE_CHARS): string {
@@ -111,7 +114,7 @@ export class BrowserActions {
   /** 给审批结果和点击后看的简版快照。 */
   async glance(tab: BrowserTab): Promise<string> {
     const snapshot = await tab.call<Snapshot>(SNAPSHOT, GLANCE_CHARS, 1)
-    this.remember(snapshot)
+    this.remember(tab, snapshot)
     return this.format(tab, snapshot, GLANCE_CHARS)
   }
 
@@ -137,6 +140,7 @@ export class BrowserActions {
   }
 
   private canRead(session: PodSession, tab: BrowserTab): boolean {
+    if (tab.controller === 'owner') return false
     if (this.own(session, tab)) return true
     if (tab.owner.kind !== 'bot') return false
     const mine = this.deps.rootOf(session.taskId)
@@ -172,13 +176,13 @@ export class BrowserActions {
     const url = checked.url.toString()
     const site = this.modeFor(url)
     if (site.mode === 'blocked') return no(`「${checked.url.hostname}」在禁止清单里${site.note === '' ? '' : `（${site.note}）`}，bot 不能打开；需要的话请用户自己处理`)
-    const blocked = this.exfiltration(session, `open:${url}`, url, `打开可能夹带私有信息的网址：${truncate(url, 60)}`)
+    const blocked = this.exfiltration(session, `open:${url}`, url, `打开可能夹带私有信息的网址：${truncate(maskSecrets(url).text, 60)}`)
     if (blocked !== undefined) return no(blocked)
     const other = this.deps.browser.findByUrl(url)
-    if (other !== undefined && !this.own(session, other) && this.canRead(session, other) && !options.newTab) {
+    if (other !== undefined && !this.own(session, other) && this.canRead(session, other) && !options.newTab && !options.incognito) {
       return ok(`这个网页已经在标签页 ${other.id} 里由别人打开，给你的是只读快照；要操作请让归属者用 browser_handover 交给你。\n${await this.glance(other)}`, { tab: other.id, readOnly: true })
     }
-    const cached = options.fresh ? undefined : this.cached(url)
+    const cached = options.fresh || options.incognito ? undefined : this.cached(url, session.id)
     if (cached !== undefined) {
       const minutes = Math.max(1, Math.round((this.deps.now() - cached.at) / 60_000))
       return ok(`这是 ${minutes} 分钟内读过的内容（缓存）；要操作页面请用 fresh=true 重新打开。\n${cached.text}`, { cached: true })
@@ -196,7 +200,7 @@ export class BrowserActions {
     this.current = new Map([...this.current, [session.id, tab.id]])
     tab.record(t('打开 {hostname}', { hostname: checked.url.hostname }))
     const snapshot = await tab.call<Snapshot>(SNAPSHOT, PAGE_CHARS, 1)
-    this.remember(snapshot)
+    this.remember(tab, snapshot)
     return ok(this.format(tab, snapshot), { tab: tab.id, site: site.mode })
   }
 
@@ -206,7 +210,7 @@ export class BrowserActions {
     if (!this.canRead(session, tab)) return no(`标签页 ${tab.id} 不在你的任务链上，不能查看`)
     if (this.own(session, tab)) tab.touch()
     const snapshot = await tab.call<Snapshot>(SNAPSHOT, PAGE_CHARS, Math.max(1, page))
-    this.remember(snapshot)
+    this.remember(tab, snapshot)
     return ok(this.format(tab, snapshot), { tab: tab.id, readOnly: !this.own(session, tab) })
   }
 
@@ -239,7 +243,8 @@ export class BrowserActions {
     if (blocked !== undefined) return no(`${blocked.reason}。用 request_takeover 请用户来填。`)
     const leaked = this.exfiltration(session, `type:${tab.url}:${fnv1a(value)}`, value, `在 ${siteKey(tab.url)} 填写可能夹带私有信息的内容`)
     if (leaked !== undefined) return no(leaked)
-    await tab.act(FOCUS, ref, options.clear)
+    const focus = await tab.act<{ readonly focused?: boolean }>(FOCUS, ref, options.clear)
+    if (focus.focused !== true) return no('输入框已变化或不可安全填写')
     await tab.insertText(value)
     tab.record(t('在「{value}」里输入', { value: probe.info.name || probe.info.tag }))
     if (!options.submit) return ok(`已输入。${probe.info.formMethod === 'post' ? '这是 POST 表单，提交时需要用户批准。' : ''}`, { tab: tab.id })
@@ -276,6 +281,10 @@ export class BrowserActions {
   async select(session: PodSession, ref: string, value: string): Promise<BrowserOutcome> {
     const tab = await this.operable(session, '')
     if (typeof tab === 'string') return no(tab)
+    const probe = await this.probe(tab, ref)
+    if (typeof probe === 'string') return no(probe)
+    const blocked = checkFill(probe.info, value)
+    if (blocked !== undefined) return no(blocked.reason)
     const result = await tab.act<{ readonly selected?: string; readonly error?: string; readonly options?: readonly string[] }>(SELECT, ref, value)
     if (result.error === 'no-option') return no(`没有“${value}”这一项。可选：${(result.options ?? []).join('、')}`)
     if (result.error !== undefined) return no(`引用 ${ref} 不是下拉框，或者已经失效`)
@@ -305,14 +314,14 @@ export class BrowserActions {
     const all = this.deps.browser.list().map((info) => this.deps.browser.get(info.id)).filter((tab): tab is BrowserTab => tab !== undefined)
     if (switchTo !== '') {
       const target = all.find((tab) => tab.id === switchTo)
-      if (target === undefined || !this.own(session, target)) return no(`标签页 ${switchTo} 不是你的`)
+      if (target === undefined || !this.own(session, target) || !this.canRead(session, target)) return no(`标签页 ${switchTo} 不是你的`)
       this.current = new Map([...this.current, [session.id, target.id]])
       return ok(`已切换到标签页 ${target.id}：${target.title} ${target.url}`)
     }
     const current = this.current.get(session.id)
     const lines = all
       .filter((tab) => this.canRead(session, tab))
-      .map((tab) => `- ${tab.id}${tab.id === current ? '（当前）' : ''}${this.own(session, tab) ? '' : '（别人的，只读）'}${tab.controller === 'owner' ? '（用户正在操作）' : ''} ${truncate(tab.title, 40)} ${truncate(tab.url, 80)}`)
+      .map((tab) => `- ${tab.id}${tab.id === current ? '（当前）' : ''}${this.own(session, tab) ? '' : '（别人的，只读）'}${tab.controller === 'owner' ? '（用户正在操作）' : ''} ${truncate(tab.title, 40)} ${truncate(maskSecrets(tab.url).text, 80)}`)
     return ok(lines.length === 0 ? '你还没有打开的标签页。' : lines.join('\n'))
   }
 
@@ -335,12 +344,15 @@ export class BrowserActions {
     const tab = await this.pick(session, tabId)
     if (tab === undefined) return no('还没有打开网页：先用 browser_open')
     if (!this.canRead(session, tab)) return no(`标签页 ${tab.id} 不在你的任务链上，不能查看`)
-    const result = await tab.call<{ readonly error?: string; readonly title: string; readonly url: string; readonly markdown: string; readonly length: number }>(EXTRACT, selector, 60_000)
+    const result = await tab.call<{ readonly error?: string; title: string; url: string; markdown: string; readonly length: number }>(EXTRACT, selector, 60_000)
     if (result.error !== undefined) return no(selector === '' ? '页面没有可提取的正文' : `页面里没有匹配“${selector}”的部分`)
     const folder = join(this.deps.folderOf(session), 'web')
     await mkdir(folder, { recursive: true })
     const name = `${siteKey(result.url).replace(/[^a-z0-9.-]/gi, '_')}-${fnv1a(result.url).slice(0, 6)}.md`
     const path = join(folder, name)
+    result.title = maskSecrets(result.title).text
+    result.markdown = maskSecrets(result.markdown).text
+    result.url = maskSecrets(result.url).text
     await writeFile(path, `# ${result.title}\n\n来源：${result.url}\n提取时间：${new Date(this.deps.now()).toISOString()}\n\n${result.markdown}\n`)
     this.deps.search.indexWeb({ id: fnv1a(result.url), url: result.url, title: result.title, text: result.markdown, botId: session.botId, taskId: session.taskId, time: this.deps.now() })
     tab.record(t('提取正文'))
@@ -365,6 +377,9 @@ export class BrowserActions {
     if (typeof tab === 'string') return no(tab)
     const dialog = tab.dialog
     if (dialog === null) return no('页面上没有对话框')
+    if (accept && dialog.type === 'prompt' && (SECRET_FIELD_PATTERNS.some((pattern) => pattern.test(dialog.message)) || checkFill(undefined, promptText))) {
+      return no('敏感对话框请由用户接管')
+    }
     const risky = accept && (dialog.type === 'confirm' || dialog.type === 'prompt')
     if (risky && this.modeFor(tab.url).mode !== 'free') {
       return this.deps.approvals.request(session, tab, { action: 'dialog', ref: '', element: null, description: t('在对话框「{truncate}」里点确定', { truncate: truncate(dialog.message, 40) }), reason: t('确认框可能是删除、提交这类操作的最后一步'), html: dialog.message, promptText })
@@ -397,7 +412,7 @@ export class BrowserActions {
       await new Promise((resolve) => setTimeout(resolve, 1500))
       const result = await tab.call<{ readonly error?: string; readonly title: string; readonly text: string }>(TEXT, selector)
       if (result.error !== undefined) throw new ReadRefused(t('页面里没有匹配“{selector}”的部分', { selector }))
-      return { title: result.title, text: result.text }
+      return { title: maskSecrets(result.title).text, text: maskSecrets(result.text).text }
     } finally {
       await this.deps.browser.close(tab.id)
     }

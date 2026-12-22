@@ -4,7 +4,7 @@
  * 同一个元素在同一个文档里引用不变，页面跳转后失效。
  */
 
-import { CARD_AUTOCOMPLETE, CARD_FIELD_PATTERNS, SECRET_AUTOCOMPLETE, SECRET_FIELD_PATTERNS } from 'pod-domain'
+import { SECRET_AUTOCOMPLETE, SECRET_FIELD_PATTERNS } from 'pod-domain'
 
 const STATE = String.raw`var state = window.__pod || (window.__pod = { refs: new Map(), of: new WeakMap(), next: 1 });
 function refOf(el) { var r = state.of.get(el); if (!r) { r = 'e' + state.next++; state.of.set(el, r); } state.refs.set(r, el); return r; }
@@ -29,9 +29,7 @@ function labelOf(el) {
   return el.getAttribute('title') || el.getAttribute('placeholder') || el.getAttribute('alt') || '';
 }`
 
-/** 认密码、验证码、银行卡这类字段：审批卡里只说填没填；快照里只有银行卡不给值，密码、验证码 bot 要能核对自己填的。 */
 const SECRET = String.raw`var SECRET_FIELDS = [${SECRET_FIELD_PATTERNS.map((pattern) => `/${pattern.source}/${pattern.flags}`).join(', ')}];
-var CARD_FIELDS = [${CARD_FIELD_PATTERNS.map((pattern) => `/${pattern.source}/${pattern.flags}`).join(', ')}];
 function fieldText(el) {
   return [el.getAttribute('name'), el.id, el.getAttribute('placeholder'), el.getAttribute('aria-label'), el.labels && el.labels.length ? labelText(el.labels[0]) : ''].filter(Boolean).join(' ');
 }
@@ -41,11 +39,19 @@ function secretField(el) {
   var field = fieldText(el);
   return SECRET_FIELDS.some(function (pattern) { return pattern.test(field); });
 }
-function cardField(el) {
-  if (/${CARD_AUTOCOMPLETE.source}/.test(String(el.getAttribute('autocomplete') || '').toLowerCase())) return true;
-  var field = fieldText(el);
-  return CARD_FIELDS.some(function (pattern) { return pattern.test(field); });
-}`
+`
+export const PRIVATE_FORM = String.raw`(function () {
+${STATE}
+${SECRET}
+function blocked(root) {
+  return Array.from(root.querySelectorAll('*')).some(function (el) {
+    if (el.shadowRoot && blocked(el.shadowRoot)) return true;
+    if (el.tagName === 'IFRAME') return visible(el);
+    return el.matches('input,textarea,select,[contenteditable],[role=textbox]') && secretField(el) && visible(el);
+  });
+}
+return blocked(document);
+})`
 
 /** 页面快照：标题、可操作元素（带引用）和正文，按字数分页。 */
 export const SNAPSHOT = String.raw`(function (maxChars, page) {
@@ -70,17 +76,16 @@ function interactive(el) {
 function describe(el) {
   var tag = el.tagName; var ref = refOf(el);
   var role = el.getAttribute('role') || ROLE[tag] || (tag === 'INPUT' ? (INPUT_ROLE[el.type] || 'textbox') : el.isContentEditable ? 'textbox' : 'clickable');
-  var own = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' ? '' : el.innerText;
+  var own = el.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' ? '' : el.innerText;
   var name = clean(labelOf(el) || own || (tag === 'INPUT' && (el.type === 'submit' || el.type === 'button') ? el.value : ''), 80);
   var line = '[' + ref + '] ' + role + (name ? ' "' + name + '"' : '');
-  if (tag === 'A') { var href = el.getAttribute('href') || ''; if (href && href.indexOf('javascript:') !== 0) line += ' -> ' + clean(href, 90); }
+  if (tag === 'A') { var href = el.getAttribute('href') || ''; if (href && href.indexOf('javascript:') !== 0) line += ' -> ' + clean(href.split(/[?#]/)[0].replace(/\/\/[^/]*@/, '//'), 90); }
   if (tag === 'INPUT' || tag === 'TEXTAREA') {
     var type = tag === 'TEXTAREA' ? 'textarea' : el.type;
     if (type === 'checkbox' || type === 'radio') line += el.checked ? ' (已选)' : ' (未选)';
-    else if (cardField(el)) line += el.value ? ' (已填)' : ' (空)';
-    else if (type !== 'submit' && type !== 'button' && type !== 'image' && type !== 'file') line += ' 值="' + clean(el.value, 60) + '"';
+    else if (type !== 'submit' && type !== 'button') line += el.value ? ' (已填)' : ' (空)'
   }
-  if (tag === 'SELECT') {
+  if (tag === 'SELECT' && !secretField(el)) {
     var options = Array.prototype.slice.call(el.options, 0, 12).map(function (o) { return (o.selected ? '*' : '') + clean(o.text, 30); });
     line += ' 选项：' + options.join(' | ') + (el.options.length > 12 ? ' …共 ' + el.options.length + ' 项' : '');
   }
@@ -99,7 +104,7 @@ function walk(node, quiet) {
     if (/^H[1-6]$/.test(tag)) { flush(); var heading = clean(el.innerText, 160); if (heading) lines.push('#'.repeat(Number(tag[1])) + ' ' + heading); continue; }
     if (interactive(el)) {
       flush(); lines.push(describe(el));
-      if (tag === 'A' || tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SUMMARY' || el.getAttribute('role')) continue;
+      if (el.isContentEditable || tag === 'A' || tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SUMMARY' || el.getAttribute('role')) continue;
     }
     if (tag === 'IMG') { var alt = clean(el.getAttribute('alt'), 60); if (alt) buffer += ' [图：' + alt + '] '; continue; }
     if (tag === 'BR') { flush(); continue; }
@@ -119,7 +124,7 @@ var text = lines.join('\n');
 var pages = Math.max(1, Math.ceil(text.length / maxChars));
 var current = Math.min(Math.max(1, page), pages);
 return {
-  title: document.title, url: location.href, text: text.slice((current - 1) * maxChars, current * maxChars), page: current, pages: pages,
+  title: document.title, url: location.origin + location.pathname, text: text.slice((current - 1) * maxChars, current * maxChars), page: current, pages: pages,
   scroll: { y: Math.round(scrollY), height: document.documentElement.scrollHeight, viewport: innerHeight }
 };
 })`
@@ -138,7 +143,7 @@ var type = tag === 'input' ? el.type : tag === 'button' ? (el.getAttribute('type
 var method = form ? (el.getAttribute('formmethod') || form.getAttribute('method') || 'get').toLowerCase() : '';
 var isSubmit = !!form && ((tag === 'button' && type === 'submit') || (tag === 'input' && (type === 'submit' || type === 'image')));
 var labelValue = el.labels && el.labels.length ? labelText(el.labels[0]) : '';
-var own = tag === 'input' || tag === 'textarea' || tag === 'select' ? '' : el.innerText;
+var own = el.isContentEditable || tag === 'input' || tag === 'textarea' || tag === 'select' ? '' : el.innerText;
 var name = clean(el.getAttribute('aria-label') || labelValue || own || (tag === 'input' && (type === 'submit' || type === 'button') ? el.value : '') || el.getAttribute('title') || el.getAttribute('placeholder') || '', 80);
 return {
   info: {
@@ -155,10 +160,12 @@ return {
 /** 聚焦一个输入框，需要时先清空。 */
 export const FOCUS = String.raw`(function (ref, clear) {
 ${STATE}
+${SECRET}
 var el = state.refs.get(ref);
 if (!el || !el.isConnected) return { error: 'stale' };
 el.scrollIntoView({ block: 'center', behavior: 'instant' });
 el.focus();
+if (secretField(el) || secretField(document.activeElement)) return { focused: false };
 if (clear) {
   if (typeof el.select === 'function') el.select();
   else if (el.isContentEditable) { var range = document.createRange(); range.selectNodeContents(el); var sel = getSelection(); sel.removeAllRanges(); sel.addRange(range); }
@@ -214,6 +221,7 @@ ${STATE}
 var root = selector ? document.querySelector(selector) : (document.querySelector('main, article, [role=main]') || document.body);
 if (!root) return { error: 'no-match' };
 var BT = String.fromCharCode(96);
+if (root.closest('input,textarea,select,[contenteditable]') || root.querySelector('[contenteditable]')) return { error: 'private-field' };
 var SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, CANVAS: 1, IFRAME: 1, BUTTON: 1, SELECT: 1, INPUT: 1, TEXTAREA: 1, NAV: 1, FORM: 1 };
 var BLOCK = /^(P|DIV|SECTION|ARTICLE|MAIN|ASIDE|HEADER|FOOTER|UL|OL|DL|DT|DD|FIGURE|FIGCAPTION|ADDRESS|DETAILS|SUMMARY)$/;
 var out = []; var line = ''; var size = 0;
@@ -234,7 +242,7 @@ function walk(node) {
     if (SKIP[tag]) continue;
     if (!visible(el)) { if (getComputedStyle(el).display === 'contents') walk(el); continue; }
     if (/^H[1-6]$/.test(tag)) { flush(); var heading = text(el); if (heading) out.push('#'.repeat(Number(tag[1])) + ' ' + heading); continue; }
-    if (tag === 'A') { var label = text(el); if (label) line += el.href && el.href.indexOf('javascript:') !== 0 ? '[' + label + '](' + el.href + ')' : label; continue; }
+    if (tag === 'A') { var label = text(el); if (label) line += el.href && el.href.indexOf('javascript:') !== 0 ? '[' + label + '](' + el.origin + el.pathname + ')' : label; continue; }
     if (tag === 'IMG') { var alt = clean(el.getAttribute('alt'), 80); if (alt) line += '[图：' + alt + ']'; continue; }
     if (tag === 'BR') { flush(); continue; }
     if (tag === 'PRE') { flush(); out.push(BT + BT + BT + '\n' + el.innerText.slice(0, 4000) + '\n' + BT + BT + BT); continue; }
@@ -253,13 +261,14 @@ function walk(node) {
 walk(root);
 flush();
 var markdown = out.join('\n\n');
-return { title: document.title, url: location.href, markdown: markdown.slice(0, maxChars), length: markdown.length };
+return { title: document.title, url: location.origin + location.pathname, markdown: markdown.slice(0, maxChars), length: markdown.length };
 })`
 
 /** 纯文本：盯网页用，可以只取选择器匹配的那一部分。 */
 export const TEXT = String.raw`(function (selector) {
 var root = selector ? document.querySelector(selector) : document.body;
 if (!root) return { error: 'no-match', title: document.title };
+if (root.closest('input,textarea,select,[contenteditable]') || root.querySelector('[contenteditable]')) return { error: 'private-field', title: document.title };
 return { title: document.title, text: String(root.innerText || '').slice(0, 100000) };
 })`
 
@@ -268,7 +277,9 @@ window.scrollBy({ left: dx, top: dy, behavior: 'instant' });
 return { y: Math.round(scrollY), height: document.documentElement.scrollHeight, viewport: innerHeight };
 })`
 
-export const SELECTION = String.raw`(function () { return String(getSelection ? getSelection().toString() : '').slice(0, 20000); })`
+export const SELECTION = String.raw`(function () {
+if (document.activeElement && document.activeElement.closest('input,textarea,select,[contenteditable]')) return '';
+return String(getSelection ? getSelection().toString() : '').slice(0, 20000); })`
 
 /** 拼成一次调用：参数用 JSON 写进表达式。 */
 export function invoke(script: string, ...args: readonly unknown[]): string {

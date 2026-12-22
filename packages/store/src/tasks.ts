@@ -1,3 +1,4 @@
+import { hasPrivateData } from 'pod-domain'
 import type { DatabaseSync } from 'node:sqlite'
 import type { AcceptanceItem, EndReason, ReplyTarget, Task, TaskLevel, TaskNeeds, TaskOrigin, TaskResult, TaskStage, TaskStatus, TicketStage, ToolProfile } from 'pod-domain'
 import { flag, readJson, writeJson } from './json.ts'
@@ -187,6 +188,7 @@ export interface NewTask {
 }
 
 export function insertTask(db: DatabaseSync, input: NewTask): Task {
+  if (hasPrivateData([input.title, input.brief, input.deliverable, input.acceptance, input.needs])) throw new Error('任务含敏感信息，请移除后再提交')
   db.prepare(
     `INSERT INTO tasks (id, root_id, parent_id, room_id, team_id, title, brief, kind, deliverable, acceptance, depends_on, needs,
        owner_bot_id, level, status, stage, folder, urgent, tainted, max_profile, plan_pending, created_by, requester_session, origin, reply_to, created_at, updated_at)
@@ -258,6 +260,7 @@ export interface TaskPatch {
 export function updateTask(db: DatabaseSync, id: string, patch: TaskPatch, now: number): Task | undefined {
   const current = getTask(db, id)
   if (current === undefined) return undefined
+  if (hasPrivateData([patch.title, patch.brief, patch.deliverable, patch.acceptance, patch.needs, patch.note, patch.result])) throw new Error('任务更新含敏感信息')
   const next = { ...current, ...patch }
   db.prepare(
     `UPDATE tasks SET title = ?, brief = ?, deliverable = ?, acceptance = ?, depends_on = ?, owner_bot_id = ?, status = ?, stage = ?,

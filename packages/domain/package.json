@@ -1,6 +1,6 @@
 {
   "name": "pod-domain",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Agent Pod 的领域类型和规则：纯 TypeScript，不依赖 DSH",
   "type": "module",

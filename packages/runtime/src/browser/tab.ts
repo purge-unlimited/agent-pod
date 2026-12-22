@@ -1,7 +1,7 @@
 import { t, type TabAction, type TabController, type TabDialog, type TabInfo, type TabOwner } from 'pod-domain'
 import { CdpTimeout, type CdpConnection, type CdpEvent } from './cdp.ts'
 import { NavigationError, describeNetError } from './navigation.ts'
-import { invoke } from './scripts.ts'
+import { invoke, PRIVATE_FORM } from './scripts.ts'
 
 export interface ScreencastFrame {
   readonly data: string
@@ -364,6 +364,7 @@ export class BrowserTab {
   }
 
   async screenshot(quality = 70): Promise<Buffer> {
+    if (await this.call<boolean>(PRIVATE_FORM) !== false) throw new Error(t('页面含敏感表单，已停用截图'))
     const result = await this.send<{ readonly data: string }>('Page.captureScreenshot', { format: 'jpeg', quality })
     return Buffer.from(result.data, 'base64')
   }

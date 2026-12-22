@@ -32,7 +32,7 @@ Agent Pod is a local multi-bot collaboration plugin for DeepSeek Harness (DSH). 
 - Public memory writes require the project owner lock; non-owners submit proposals.
 - Audit records are append-only and hash-chained.
 - Public memory snapshots are integrity-checked and retained for five days.
-- Passwords, keys, tokens and verification codes are excluded from memory, shared task packets and logs.
+- Sensitive-data checks are heuristic. See SECURITY.md for coverage and limits.
 - Browser automation blocks password, OTP, secret, card-number and ID-number autofill.
 - Workspaces and databases remain local.
 
@@ -44,7 +44,7 @@ pnpm test
 pnpm build
 ```
 
-The test suite currently contains 90 tests. The isolated load smoke is documented in `README.md`.
+Run the complete test suite with `pnpm test`. The isolated load smoke is documented in `README.md`.
 
 ## Next work
 

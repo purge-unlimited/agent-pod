@@ -1,5 +1,6 @@
+import { maskedJson, maskSecrets } from 'pod-domain'
 import type { DatabaseSync } from 'node:sqlite'
-import { readJson, writeJson } from './json.ts'
+import { readJson } from './json.ts'
 
 /**
  * 只追加的审计日志：工具调用摘要、审批记录、浏览器写操作、委派链、配置改动。
@@ -29,10 +30,10 @@ export function appendAudit(
   entry: Omit<AuditEntry, 'id' | 'createdAt'> & { readonly now: number },
 ): void {
   db.prepare('INSERT INTO audit (kind, actor, subject, detail, created_at) VALUES (?, ?, ?, ?, ?)').run(
-    entry.kind,
-    entry.actor,
-    entry.subject,
-    writeJson(entry.detail),
+    maskSecrets(entry.kind).text,
+    maskSecrets(entry.actor).text,
+    maskSecrets(entry.subject).text,
+    maskedJson(entry.detail),
     entry.now,
   )
 }

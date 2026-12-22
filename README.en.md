@@ -86,7 +86,7 @@ node scripts\dev-home.mjs web
 
 Default safeguards:
 
-- Passwords, keys, tokens and verification codes are not written to long-term memory, public memory, shared task packets or logs.
+- 0.2.1 screens memory and task writes and redacts audit details. See [privacy limits](SECURITY.md) before use.
 - Browser autofill rejects password, verification-code, secret, card-number and ID-number fields.
 - Localhost, LAN hosts and URLs containing credentials are blocked for bot browsing by default.
 - Non-owners can submit public-memory proposals but cannot directly modify canonical memory.

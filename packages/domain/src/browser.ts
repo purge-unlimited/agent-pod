@@ -109,17 +109,14 @@ export function classifyEnter(element: ElementInfo | undefined): ActionClass {
   return { write: true, reason: t('在 POST 表单里按回车会提交表单') }
 }
 
-const OTP_FIELD = /验证码|校验码|动态码|动态密码|短信码|口令|\b(otp|2fa|mfa|totp|captcha|verification|verify code|security code|one[- ]time|passcode)\b/i
-const CARD_FIELD = /卡号|银行卡|信用卡|\b(card ?number|cc-?number|credit card|cvv|cvc|cvn)\b/i
-const PASSWORD_FIELD = /密码|\bpass(word|wd)?\b/i
+const OTP_FIELD = /验证码|校验码|动态码|动态密码|短信码|口令|otp|verification[-_ ]?code|\b(2fa|mfa|totp|captcha|verification|verify code|security code|one[- ]time|passcode)\b/i
+const CARD_FIELD = /卡号|银行卡|信用卡|\b(card[-_ ]?number|cc-?number|credit card|cvv|cvc|cvn)\b/i
+const PASSWORD_FIELD = /密码|\bpass\b|password|passwd/i
 
-/** 审批卡里只说填没填、不给值的字段：密码、验证码、银行卡（脚本在页面里按这些正则认）。 */
-export const SECRET_FIELD_PATTERNS: readonly RegExp[] = [PASSWORD_FIELD, OTP_FIELD, CARD_FIELD]
+const ID_FIELD = /身份证|证件号|national[-_ ]?id|id[-_ ]?(?:card|number)/i
+const KEY_FIELD = /密钥|令牌|api[-_ ]?key|secret|token|passphrase|pwd/i
+export const SECRET_FIELD_PATTERNS: readonly RegExp[] = [PASSWORD_FIELD, OTP_FIELD, CARD_FIELD, ID_FIELD, KEY_FIELD]
 export const SECRET_AUTOCOMPLETE = /current-password|new-password|one-time-code|cc-/
-
-/** 页面快照里只说填没填的字段：银行卡。密码、验证码照常给值。 */
-export const CARD_FIELD_PATTERNS: readonly RegExp[] = [CARD_FIELD]
-export const CARD_AUTOCOMPLETE = /cc-/
 
 export interface FillBlock {
   readonly kind: 'password' | 'otp' | 'card-number' | 'id-number' | 'secret'
@@ -136,7 +133,9 @@ export function checkFill(element: ElementInfo | undefined, value: string): Fill
     if (OTP_FIELD.test(field) || /one-time-code/.test(element.autocomplete)) {
       return { kind: 'otp', reason: t('这是验证码字段：bot 不自动填写') }
     }
-    if (/cc-number|cc-csc/.test(element.autocomplete) || CARD_FIELD.test(field)) return { kind: 'card-number', reason: t('这是银行卡字段：bot 不填') }
+    if (ID_FIELD.test(field)) return { kind: 'id-number', reason: t('证件号码请本人填写') }
+    if (KEY_FIELD.test(field)) return { kind: 'secret', reason: t('密钥请本人填写') }
+    if (/cc-/.test(element.autocomplete) || CARD_FIELD.test(field)) return { kind: 'card-number', reason: t('这是银行卡字段：bot 不填') }
   }
   const sensitive = classifySensitiveFill(value)
   if (sensitive === 'card-number') return { kind: 'card-number', reason: t('内容像银行卡号：bot 不填') }

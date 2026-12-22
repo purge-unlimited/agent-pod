@@ -141,7 +141,7 @@ export function admitMemory(content: string, source: MemorySource): AdmitResult 
   return { ok: true, content: trimmed }
 }
 
-const CREDENTIAL_WORDS = /密码|口令|密钥|私钥|令牌|password|passwd|passphrase|api[\s_-]?key|secret|token|private key/i
+const CREDENTIAL_WORDS = /验证码|动态码|短信码|otp|passcode|密码|口令|密钥|私钥|令牌|password|passwd|passphrase|api[\s_-]?key|secret|token|private key/i
 
 /** 含凭据字样的旧条目：不允许进入会话摘要或共享任务包，供迁移与隐私过滤识别。 */
 export function isCredentialMemory(content: string): boolean {

@@ -1,3 +1,4 @@
+import { setCore } from '../src/memory.ts'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -280,5 +281,29 @@ test('公共记忆备份保留最近五份并做完整性校验', async () => {
     }
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('audit chain keeps structured redaction and valid JSON for large details', () => {
+  const db = freshDb()
+  try {
+    const base = { actor: 'test', kind: 'test', now: 1 }
+    const row = appendAuditChain(db, { ...base, detail: { nested: { otp: 'PUBLIC_TEST_MARKER' }, count: 2 } })
+    assert.equal(row.detail.count, 2)
+    assert.ok(!JSON.stringify(row.detail).includes('PUBLIC_TEST_MARKER'))
+    const large = appendAuditChain(db, { ...base, detail: { text: 'a'.repeat(6001) } })
+    assert.deepEqual(large.detail, { truncated: true })
+    assert.equal(verifyAuditChain(db).ok, true)
+  } finally {
+    db.close()
+  }
+})
+
+test('core memory blocks sensitive text before SQLite persistence', () => {
+  const db = freshDb()
+  try {
+    assert.throws(() => setCore(db, { scopeKind: 'bot', scopeId: 'demo', text: '验证码为' + '0'.repeat(6), userEdited: true, updatedAt: 1 }), /敏感/)
+  } finally {
+    db.close()
   }
 })
